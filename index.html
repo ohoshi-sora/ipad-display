@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>iPad Display</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #eee;
+    font-family: -apple-system, system-ui, sans-serif; overflow: hidden;
+    -webkit-user-select: none; user-select: none; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; background: #000; }
+  video.contain { object-fit: contain; }
+  video.fill { object-fit: fill; }
+
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px; background: #000; }
+  #start button { font-size: 20px; padding: 16px 40px; border-radius: 14px;
+    border: 0; background: #0a84ff; color: #fff; }
+  #start p { margin: 0; color: #999; font-size: 14px; text-align: center; line-height: 1.6; }
+
+  #panel { position: fixed; left: 0; right: 0; bottom: 0;
+    padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    background: rgba(28,28,30,.88); backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    transition: opacity .25s; }
+  #panel.hidden { opacity: 0; pointer-events: none; }
+  #panel select, #panel button { font-size: 16px; padding: 8px 14px; border-radius: 10px;
+    border: 1px solid #555; background: #2c2c2e; color: #eee; }
+  #panel label { font-size: 15px; display: flex; gap: 6px; align-items: center; }
+  #info { margin-left: auto; font-size: 13px; color: #999; }
+  #msg { position: fixed; top: 16px; left: 16px; right: 16px; padding: 12px 16px;
+    border-radius: 10px; background: rgba(255,69,58,.92); color: #fff;
+    font-size: 15px; display: none; white-space: pre-wrap; }
+  .hidden-el { display: none !important; }
+</style>
+</head>
+<body>
+
+<video id="video" class="contain" autoplay playsinline muted></video>
+
+<div id="start">
+  <button id="startBtn">映像を開始</button>
+  <p>HDMIキャプチャをiPadに接続してから押してください。<br>カメラの許可を求められたら「許可」を選びます。</p>
+</div>
+
+<div id="msg"></div>
+
+<div id="panel" class="hidden-el">
+  <select id="devices"></select>
+  <label><input type="checkbox" id="audio"> 音声</label>
+  <label><input type="checkbox" id="fit"> 画面いっぱいに引き伸ばす</label>
+  <button id="full">全画面</button>
+  <span id="info"></span>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const video = $('video'), panel = $('panel'), devSel = $('devices'), msg = $('msg');
+let stream = null, wakeLock = null, hideTimer = null;
+
+// 内蔵カメラらしい名前は外部デバイスの候補から外す
+const BUILTIN = /front|back|rear|user|environment|前面|背面|フロント|バック|内蔵|built-?in/i;
+
+function showError(text) {
+  msg.textContent = text;
+  msg.style.display = 'block';
+}
+function clearError() { msg.style.display = 'none'; }
+
+function showPanel() {
+  panel.classList.remove('hidden');
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => panel.classList.add('hidden'), 5000);
+}
+
+async function refreshDevices(selectId) {
+  const all = await navigator.mediaDevices.enumerateDevices();
+  const cams = all.filter(d => d.kind === 'videoinput');
+  devSel.innerHTML = '';
+  cams.forEach((d, i) => {
+    const o = document.createElement('option');
+    o.value = d.deviceId;
+    o.textContent = d.label || ('カメラ ' + (i + 1));
+    devSel.appendChild(o);
+  });
+  if (selectId && cams.some(d => d.deviceId === selectId)) {
+    devSel.value = selectId;
+  }
+  return cams;
+}
+
+function pickDefault(cams) {
+  const saved = localStorage.getItem('deviceId');
+  if (saved && cams.some(d => d.deviceId === saved)) return saved;
+  const ext = cams.find(d => d.label && !BUILTIN.test(d.label));
+  return (ext || cams[0] || {}).deviceId;
+}
+
+async function startStream(deviceId) {
+  stopStream();
+  clearError();
+  const constraints = {
+    video: {
+      deviceId: deviceId ? { exact: deviceId } : undefined,
+      width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 }
+    },
+    audio: $('audio').checked
+  };
+  try {
+    stream = await navigator.mediaDevices.getUserMedia(constraints);
+  } catch (e) {
+    showError('映像を開始できませんでした。\n' + e.name + ': ' + e.message);
+    return;
+  }
+  video.srcObject = stream;
+  video.muted = !$('audio').checked;
+  await video.play().catch(() => {});
+  const s = stream.getVideoTracks()[0].getSettings();
+  $('info').textContent = `${s.width || '?'}×${s.height || '?'} @ ${Math.round(s.frameRate || 0)}fps`;
+  localStorage.setItem('deviceId', deviceId || '');
+  await refreshDevices(deviceId);
+  requestWakeLock();
+}
+
+function stopStream() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+}
+
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+  } catch (_) { /* 非対応・拒否は無視 */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && stream) requestWakeLock();
+});
+
+$('startBtn').addEventListener('click', async () => {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showError('このページはHTTPSで開く必要があります（http:// では映像を取得できません）。');
+    return;
+  }
+  try {
+    // ラベルを取得するため、まず一度許可を取る
+    const tmp = await navigator.mediaDevices.getUserMedia({ video: true });
+    tmp.getTracks().forEach(t => t.stop());
+  } catch (e) {
+    showError('カメラの許可が得られませんでした。\n' + e.name + ': ' + e.message +
+      '\n設定 > Safari > カメラ で許可してください。');
+    return;
+  }
+  const cams = await refreshDevices();
+  $('start').classList.add('hidden-el');
+  panel.classList.remove('hidden-el');
+  await startStream(pickDefault(cams));
+  showPanel();
+});
+
+devSel.addEventListener('change', () => startStream(devSel.value));
+$('audio').addEventListener('change', () => startStream(devSel.value));
+$('fit').addEventListener('change', (e) => {
+  video.className = e.target.checked ? 'fill' : 'contain';
+});
+$('full').addEventListener('click', () => {
+  const el = document.documentElement;
+  (el.requestFullscreen || el.webkitRequestFullscreen || (() => {})).call(el);
+});
+
+// 画面タップで操作パネルの表示/非表示
+video.addEventListener('click', () => {
+  if (panel.classList.contains('hidden')) showPanel();
+  else panel.classList.add('hidden');
+});
+panel.addEventListener('click', showPanel);
+
+// ドングルの抜き差しに追従
+navigator.mediaDevices && navigator.mediaDevices.addEventListener('devicechange', async () => {
+  if (!stream) return;
+  const cams = await refreshDevices(devSel.value);
+  const current = stream.getVideoTracks()[0];
+  if (current.readyState === 'ended') {
+    showError('映像が途切れました。キャプチャの接続を確認してください。');
+    const id = pickDefault(cams);
+    if (id) startStream(id);
+  }
+});
+</script>
+</body>
+</html>
