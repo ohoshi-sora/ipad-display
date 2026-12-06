@@ -143,7 +143,16 @@ async function startStream(deviceId) {
 
 // 実際に描画されたフレーム数から、1秒ごとにfpsを算出する
 let fpsTimer = null;
-const frames = () => video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : 0;
+// Safariはカメラ映像でgetVideoPlaybackQuality()が更新されないため、
+// 描画されたフレームごとに呼ばれるrequestVideoFrameCallbackで数える
+let frameCount = 0;
+if (video.requestVideoFrameCallback) {
+  const onFrame = () => { frameCount++; video.requestVideoFrameCallback(onFrame); };
+  video.requestVideoFrameCallback(onFrame);
+}
+const frames = () => video.requestVideoFrameCallback
+  ? frameCount
+  : (video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : 0);
 function startFpsMeter() {
   clearInterval(fpsTimer);
   let last = frames();
