@@ -64,6 +64,7 @@
   <label><input type="checkbox" id="fit"> 画面いっぱいに引き伸ばす</label>
   <button id="full">全画面</button>
   <button id="diagBtn">診断</button>
+  <button id="diag2Btn">診断2</button>
   <span id="info"></span>
   <span id="meas" style="font-size:13px;color:#7fd17f"></span>
 </div>
@@ -153,7 +154,7 @@ if (video.requestVideoFrameCallback) {
   const onFrame = () => { frameCount++; video.requestVideoFrameCallback(onFrame); };
   video.requestVideoFrameCallback(onFrame);
 }
-const BUILD = 'b4';
+const BUILD = 'b5';
 const qFrames = () => video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : -1;
 const frames = () => Math.max(frameCount, qFrames());
 function startFpsMeter() {
@@ -241,6 +242,50 @@ $('startBtn').addEventListener('click', async () => {
 devSel.addEventListener('change', () => startStream(devSel.value));
 $('mode').addEventListener('change', () => startStream(devSel.value));
 $('diagBtn').addEventListener('click', runDiag);
+$('diag2Btn').addEventListener('click', runDiag2);
+
+// 制約の書き方を変えて、Safariが選ぶ形式（fps）がどう変わるかを調べる
+async function runDiag2() {
+  const out = $('diag');
+  const id = devSel.value;
+  const W = (n) => ({ exact: n });
+  const cases = [
+    ['1080 exact / fps exact 30', { width: W(1920), height: W(1080), frameRate: W(30) }],
+    ['1080 exact / fps min 30',   { width: W(1920), height: W(1080), frameRate: { min: 30 } }],
+    ['1080 ideal / fps ideal 30', { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }],
+    ['1080 ideal / fps min 30',   { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { min: 30 } }],
+    ['fps exact 30 のみ',          { frameRate: W(30) }],
+    ['fps min 30 のみ',            { frameRate: { min: 30 } }],
+    ['720 exact / fps exact 30',  { width: W(1280), height: W(720), frameRate: W(30) }],
+    ['720 exact / fps min 30',    { width: W(1280), height: W(720), frameRate: { min: 30 } }],
+  ];
+  let log = '';
+  out.style.display = 'block';
+  out.onclick = null;
+  clearInterval(fpsTimer);
+  stopStream();
+  for (const [label, c] of cases) {
+    out.textContent = '診断2 実行中…（約25秒）\n\n' + log;
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: id }, ...c } });
+      video.srcObject = s;
+      await video.play().catch(() => {});
+      await new Promise(r => setTimeout(r, 800));
+      const r0 = frameCount;
+      await new Promise(r => setTimeout(r, 2000));
+      const r1 = frameCount;
+      const st = s.getVideoTracks()[0].getSettings();
+      log += label + '\n   → ' + st.width + '×' + st.height + ' 申告 ' + Math.round(st.frameRate || 0)
+        + 'fps / 実測 ' + ((r1 - r0) / 2).toFixed(1) + 'fps\n';
+      s.getTracks().forEach(t => t.stop());
+    } catch (e) {
+      log += label + '\n   → 失敗 (' + e.name + ')\n';
+    }
+  }
+  out.textContent = '診断2の結果 (build ' + BUILD + ')\n\n' + log + '\nタップで閉じる';
+  out.onclick = () => { out.style.display = 'none'; };
+  startStream(id);
+}
 $('mode').value = localStorage.getItem('mode') || 'auto';
 if (!$('mode').value) $('mode').value = 'auto';
 $('audio').addEventListener('change', () => startStream(devSel.value));
