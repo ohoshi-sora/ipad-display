@@ -46,7 +46,7 @@
 </div>
 
 <div id="msg"></div>
-<div id="diag" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.92);color:#eee;padding:24px;font-size:17px;line-height:1.7;white-space:pre-wrap;overflow:auto;z-index:10"></div>
+<div id="diag" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);color:#eee;padding:24px;font-size:15px;line-height:1.7;white-space:pre-wrap;overflow:auto;z-index:10"></div>
 
 <div id="panel" class="hidden-el">
   <select id="devices"></select>
@@ -150,9 +150,9 @@ if (video.requestVideoFrameCallback) {
   const onFrame = () => { frameCount++; video.requestVideoFrameCallback(onFrame); };
   video.requestVideoFrameCallback(onFrame);
 }
-const frames = () => video.requestVideoFrameCallback
-  ? frameCount
-  : (video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : 0);
+const BUILD = 'b4';
+const qFrames = () => video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : -1;
+const frames = () => Math.max(frameCount, qFrames());
 function startFpsMeter() {
   clearInterval(fpsTimer);
   let last = frames();
@@ -181,17 +181,21 @@ async function runDiag() {
       video.srcObject = s;
       await video.play().catch(() => {});
       await new Promise(r => setTimeout(r, 800));
-      const q0 = frames();
+      const r0 = frameCount, q0 = qFrames(), t0 = video.currentTime;
       await new Promise(r => setTimeout(r, 2000));
-      const q1 = frames();
+      const r1 = frameCount, q1 = qFrames(), t1 = video.currentTime;
       const st = s.getVideoTracks()[0].getSettings();
-      log += w + '×' + h + ' : 申告 ' + Math.round(st.frameRate || 0) + 'fps / 実測 ' + ((q1 - q0) / 2).toFixed(1) + 'fps\n';
+      log += w + '×' + h + ' : 申告 ' + Math.round(st.frameRate || 0) + 'fps'
+        + ' / rVFC ' + ((r1 - r0) / 2).toFixed(1)
+        + ' / quality ' + (q0 < 0 ? 'なし' : ((q1 - q0) / 2).toFixed(1))
+        + ' / 時間 +' + (t1 - t0).toFixed(1) + 's'
+        + ' (映像 ' + video.videoWidth + '×' + video.videoHeight + ', paused=' + video.paused + ', ready=' + video.readyState + ')\n';
       s.getTracks().forEach(t => t.stop());
     } catch (e) {
       log += w + '×' + h + ' : 非対応 (' + e.name + ')\n';
     }
   }
-  out.textContent = '診断結果\n\n' + log + '\nタップで閉じる';
+  out.textContent = '診断結果 (build ' + BUILD + ', rVFC対応=' + !!video.requestVideoFrameCallback + ')\n\n' + log + '\nタップで閉じる';
   out.onclick = () => { out.style.display = 'none'; };
   startStream(id);
 }
