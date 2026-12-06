@@ -46,6 +46,7 @@
 </div>
 
 <div id="msg"></div>
+<div id="diag" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.92);color:#eee;padding:24px;font-size:17px;line-height:1.7;white-space:pre-wrap;overflow:auto;z-index:10"></div>
 
 <div id="panel" class="hidden-el">
   <select id="devices"></select>
@@ -59,7 +60,9 @@
   <label><input type="checkbox" id="audio"> 音声</label>
   <label><input type="checkbox" id="fit"> 画面いっぱいに引き伸ばす</label>
   <button id="full">全画面</button>
+  <button id="diagBtn">診断</button>
   <span id="info"></span>
+  <span id="meas" style="font-size:13px;color:#7fd17f"></span>
 </div>
 
 <script>
@@ -135,6 +138,53 @@ async function startStream(deviceId) {
   localStorage.setItem('deviceId', deviceId || '');
   await refreshDevices(deviceId);
   requestWakeLock();
+  startFpsMeter();
+}
+
+// 実際に描画されたフレーム数から、1秒ごとにfpsを算出する
+let fpsTimer = null;
+const frames = () => video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality().totalVideoFrames : 0;
+function startFpsMeter() {
+  clearInterval(fpsTimer);
+  let last = frames();
+  fpsTimer = setInterval(() => {
+    const now = frames();
+    $('meas').textContent = '実測 ' + Math.max(0, now - last) + 'fps';
+    last = now;
+  }, 1000);
+}
+
+// 解像度ごとに、申告fpsと実測fpsを調べる
+async function runDiag() {
+  const out = $('diag');
+  const id = devSel.value;
+  const sizes = [[1920,1080],[1280,720],[1024,768],[960,540],[800,600],[720,480],[640,480]];
+  let log = '';
+  out.style.display = 'block';
+  out.onclick = null;
+  clearInterval(fpsTimer);
+  stopStream();
+  for (const [w, h] of sizes) {
+    out.textContent = '診断中…（約20秒）\n\n' + log;
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: {
+        deviceId: { exact: id }, width: { exact: w }, height: { exact: h }, frameRate: { ideal: 60 } } });
+      video.srcObject = s;
+      await video.play().catch(() => {});
+      await new Promise(r => setTimeout(r, 800));
+      const q0 = frames();
+      await new Promise(r => setTimeout(r, 2000));
+      const q1 = frames();
+      const st = s.getVideoTracks()[0].getSettings();
+      log += w + '×' + h + ' : 申告 ' + Math.round(st.frameRate || 0) + 'fps / 実測 ' + ((q1 - q0) / 2).toFixed(1) + 'fps\n';
+      s.getTracks().forEach(t => t.stop());
+    } catch (e) {
+      log += w + '×' + h + ' : 非対応 (' + e.name + ')\n';
+    }
+  }
+  out.textContent = '診断結果\n\n' + log + '\nタップで閉じる';
+  out.onclick = () => { out.style.display = 'none'; };
+  startStream(id);
 }
 
 function stopStream() {
@@ -174,6 +224,7 @@ $('startBtn').addEventListener('click', async () => {
 
 devSel.addEventListener('change', () => startStream(devSel.value));
 $('mode').addEventListener('change', () => startStream(devSel.value));
+$('diagBtn').addEventListener('click', runDiag);
 $('mode').value = localStorage.getItem('mode') || 'auto';
 if (!$('mode').value) $('mode').value = 'auto';
 $('audio').addEventListener('change', () => startStream(devSel.value));
