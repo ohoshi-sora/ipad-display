@@ -49,6 +49,13 @@
 
 <div id="panel" class="hidden-el">
   <select id="devices"></select>
+  <select id="mode">
+    <option value="auto">自動（1080p60優先）</option>
+    <option value="1920,1080,60">1080p 60fps 固定</option>
+    <option value="1280,720,60">720p 60fps 固定</option>
+    <option value="1920,1080,30">1080p 30fps 固定</option>
+    <option value="1280,720,30">720p 30fps 固定</option>
+  </select>
   <label><input type="checkbox" id="audio"> 音声</label>
   <label><input type="checkbox" id="fit"> 画面いっぱいに引き伸ばす</label>
   <button id="full">全画面</button>
@@ -101,19 +108,25 @@ function pickDefault(cams) {
 async function startStream(deviceId) {
   stopStream();
   clearError();
-  const constraints = {
-    video: {
-      deviceId: deviceId ? { exact: deviceId } : undefined,
-      width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 }
-    },
-    audio: $('audio').checked
-  };
+  const mode = $('mode').value;
+  const video_c = { deviceId: deviceId ? { exact: deviceId } : undefined };
+  if (mode === 'auto') {
+    Object.assign(video_c, { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } });
+  } else {
+    const [w, h, f] = mode.split(',').map(Number);
+    Object.assign(video_c, { width: { exact: w }, height: { exact: h }, frameRate: { exact: f } });
+  }
   try {
-    stream = await navigator.mediaDevices.getUserMedia(constraints);
+    stream = await navigator.mediaDevices.getUserMedia({ video: video_c, audio: $('audio').checked });
   } catch (e) {
-    showError('映像を開始できませんでした。\n' + e.name + ': ' + e.message);
+    if (e.name === 'OverconstrainedError') {
+      showError('この設定にキャプチャが対応していません。別の解像度/fpsを選んでください。');
+    } else {
+      showError('映像を開始できませんでした。\n' + e.name + ': ' + e.message);
+    }
     return;
   }
+  localStorage.setItem('mode', mode);
   video.srcObject = stream;
   video.muted = !$('audio').checked;
   await video.play().catch(() => {});
@@ -160,6 +173,9 @@ $('startBtn').addEventListener('click', async () => {
 });
 
 devSel.addEventListener('change', () => startStream(devSel.value));
+$('mode').addEventListener('change', () => startStream(devSel.value));
+$('mode').value = localStorage.getItem('mode') || 'auto';
+if (!$('mode').value) $('mode').value = 'auto';
 $('audio').addEventListener('change', () => startStream(devSel.value));
 $('fit').addEventListener('change', (e) => {
   video.className = e.target.checked ? 'fill' : 'contain';
